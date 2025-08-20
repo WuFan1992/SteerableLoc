@@ -36,7 +36,8 @@ import numpy as np
 from encoders.XFeat.modules.xfeat import XFeat
 from scene.sh_pointcloud import SHPointCloud, MLP
 
-from utils.general_utils import image_process, sample_features
+from utils.general_utils import image_process, sample_features, knn_feature_gather
+from utils.loss_utils import  separation_loss_cosine_batch
 
 """
 python train.py -s ../../GSplatLoc/gsplatloc-main/datasets/wholehead/ -m ../../GSplatLoc/gsplatloc-main/output_wholescene/img_2000_head 
@@ -99,9 +100,15 @@ def training(dataset):
         mask = pts_idx != -1
         
         feature_map = F.interpolate(gt_feature_map.unsqueeze(0), size=(gt_image.shape[1], gt_image.shape[2]), mode='bilinear', align_corners=True).squeeze(0) #640x480
-        keypoint_feat = sample_features(torch.tensor(viewpoint_cam.keypoints[mask]).to("cuda"), feature_map) 
+        keypoint_feat = sample_features(torch.tensor(viewpoint_cam.keypoints[mask]).to("cuda"), feature_map)
         
-        loss = F.mse_loss(pred_feat,keypoint_feat)
+        #For keypoints defined in each SFM image, get its closet neigbhour 16 keypoints and its relatives feature
+        neighbor_feats, neighbor_dists = knn_feature_gather(pred_feat, torch.tensor(viewpoint_cam.keypoints[mask]).to("cuda"))
+        neigbor_loss = separation_loss_cosine_batch(pred_feat, neighbor_feats, neighbor_dists)
+
+                
+        loss = 0.5*F.mse_loss(pred_feat,keypoint_feat) + 0.5*neigbor_loss
+
         optimizer.zero_grad()
         loss.backward()
         optimizer.step()

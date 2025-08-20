@@ -91,3 +91,45 @@ def calculate_iou(y_true, y_pred, num_classes):
         iou_score = np.sum(intersection) / np.sum(union)
         iou.append(iou_score)
     return np.nanmean(iou)  
+
+
+import torch.nn.functional as F
+
+def separation_loss_cosine_batch(F, neighbors, distances, alpha=1.0, reduction='mean'):
+    """
+    Batched cosine similarity-based separation loss.
+
+    F:         (N, C)       - N 个目标点的特征
+    neighbors: (N, 16, C)   - 每个点的 16 个邻近点的特征
+    distances: (N, 16)      - 每个目标点到邻居的距离
+    alpha: float            - 衰减系数
+    reduction: str          - 'mean' or 'sum'
+
+    Returns:
+        Scalar loss
+    """
+
+    # L2 normalize target features and neighbor features
+    F_norm = F / F.norm(dim=1, keepdim=True)                  # (N, C)
+    neighbors_norm = neighbors / neighbors.norm(dim=2, keepdim=True)  # (N, 16, C)
+
+    # Compute cosine similarity: (N, 16)
+    cossim = torch.sum(neighbors_norm * F_norm.unsqueeze(1), dim=2)
+
+    # Compute weights based on spatial distance: (N, 16)
+    weights = torch.exp(-alpha * distances)
+
+    # Weighted cosine similarity loss
+    loss_matrix = weights * cossim  # (N, 16)
+
+    # Total loss: we want large similarity → large loss
+    # Optionally invert sign if you prefer minimization
+    if reduction == 'mean':
+        loss = loss_matrix.mean()
+    elif reduction == 'sum':
+        loss = loss_matrix.sum()
+    else:
+        return loss_matrix  # shape: (N, 16)
+
+    loss = torch.clamp(loss, min=0.0)
+    return loss

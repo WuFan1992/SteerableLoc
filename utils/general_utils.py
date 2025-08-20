@@ -183,3 +183,40 @@ def sample_features(coords: torch.Tensor, feature: torch.Tensor) -> torch.Tensor
     
     # Transpose(N, 64)
     return sampled.t() 
+
+
+
+def knn_feature_gather(features: torch.Tensor, coords: torch.Tensor, k: int = 16):
+    """
+    features: [N, 64] - feature vectors
+    coords: [N, 2] - 2D coordinates
+    k: number of nearest neighbors
+
+    Returns:
+        neighbor_feats: [N, k, 64] - neighbor features
+        neighbor_dists: [N, k, 1] - distances to neighbors
+    """
+    assert features.shape[0] == coords.shape[0], "Mismatch in number of points"
+    device = features.device
+    N = coords.shape[0]
+
+    # Step 1: Compute pairwise squared Euclidean distances
+    coords_square = (coords ** 2).sum(dim=1, keepdim=True)  # [N, 1]
+    dist_matrix = coords_square + coords_square.t() - 2 * (coords @ coords.t())  # [N, N]
+
+    # Ensure numerical stability
+    dist_matrix = dist_matrix.clamp(min=1e-10)
+
+    # Set diagonal to large value to avoid picking self as neighbor
+    dist_matrix.fill_diagonal_(float('inf'))
+
+    # Step 2: Find k nearest neighbors (smallest distances)
+    knn_dists, knn_indices = dist_matrix.topk(k, dim=1, largest=False)  # both are [N, k]
+
+    # Step 3: Gather neighbor features
+    neighbor_feats = features[knn_indices]  # [N, k, 64]
+
+    # Step 4: Compute true Euclidean distances (sqrt of squared distances)
+    neighbor_dists = knn_dists.sqrt()  # [N, k, 1]
+
+    return neighbor_feats, neighbor_dists
